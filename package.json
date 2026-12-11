@@ -1,0 +1,9 @@
+{
+  "name": "sprout-arena-server",
+  "version": "2.0.0",
+  "private": true,
+  "description": "새싹 왕국 아레나 서버 (외부 패키지 없음)",
+  "main": "arena-server.js",
+  "scripts": { "start": "node arena-server.js", "test-local": "AUTH=off node arena-server.js" },
+  "engines": { "node": ">=18" }
+}
