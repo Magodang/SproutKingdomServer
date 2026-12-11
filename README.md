@@ -82,3 +82,25 @@ public const string OfficialServer = "https://xxxx.up.railway.app";
 - 모든 유저의 점수는 `1000 + (점수 - 1000) / 2`로 초기화됩니다.
 - 보상은 지난 시즌 점수의 티어 기준입니다. 금액은 `arena-server.js`의 `REWARDS` 표에서 바꿀 수 있습니다.
 - 다음에 아레나에 들어가면 받기 창이 뜨고, 한 번만 받을 수 있습니다.
+
+## 7. 친구
+
+- 플레이어마다 8자리 친구 코드가 자동으로 생깁니다. 게임의 아레나 → 친구 화면에 표시됩니다.
+- 코드를 입력하면 바로 **서로** 친구가 됩니다. 최대 50명이고, 삭제하면 양쪽에서 같이 지워집니다.
+- 친선전은 게임 안에서만 돌아갑니다. 서버에는 결과를 보내지 않고, 점수·보상·횟수 제한도 없습니다.
+
+## 8. 공지 우편 보내기 (쿠폰 대신)
+
+1. Railway Variables에 `ADMIN_KEY`를 넣습니다. 남이 추측할 수 없는 긴 문자열로 정하세요.
+2. 내 PC의 터미널에서 아래 명령으로 보냅니다. Windows는 PowerShell 대신 "명령 프롬프트(cmd)"나 Git Bash에서 실행하세요.
+
+   ```
+   curl -X POST https://xxxx.up.railway.app/admin/mail -H "X-Admin-Key: 내키" -H "Content-Type: application/json" -d "{\"title\":\"점검 보상\",\"body\":\"기다려 주셔서 감사합니다\",\"gems\":1000,\"stdTickets\":10,\"days\":7}"
+   ```
+
+   - 넣을 수 있는 보상: `gems`, `gold`, `berries`, `stdTickets`, `pickTickets`, `destinyTickets`
+   - `days`: 우편이 유지되는 기간(일)입니다. 기본 14일입니다.
+3. 우편은 계정에 로그인한 모든 유저의 왕국 화면 우편함에 나타납니다. 한 사람이 한 번만 받을 수 있습니다.
+4. 관리 명령
+   - 보낸 목록 보기: `curl https://xxxx.up.railway.app/admin/mail -H "X-Admin-Key: 내키"`
+   - 우편 지우기: `curl -X DELETE "https://xxxx.up.railway.app/admin/mail?id=우편ID" -H "X-Admin-Key: 내키"`

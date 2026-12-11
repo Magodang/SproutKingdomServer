@@ -7,6 +7,7 @@
 //   AUTH            "ugs"(기본) = Unity 로그인 토큰 확인 / "off" = 확인 안 함 (내 PC 테스트용)
 //   UGS_PROJECT_ID  (선택) Unity 프로젝트 ID. 넣으면 다른 프로젝트의 토큰을 거부
 //   DAILY_ATTACKS   하루 최대 공격 횟수 (기본 100)
+//   ADMIN_KEY       (선택) 공지 우편을 보낼 때 쓰는 비밀 키. 없으면 우편 보내기 기능이 꺼짐
 //
 // 인증: 모든 요청에 "Authorization: Bearer <Unity Authentication 액세스 토큰>".
 //       서버가 Unity 공개키(JWKS)로 서명을 확인하고, 토큰 안의 플레이어 ID(sub)를 그 사람의 ID로 쓴다.
@@ -20,6 +21,12 @@
 //   GET  /me                                              내 레이팅 · 방어 기록 · 시즌 정보
 //   POST /season/claim                                    지난 시즌 보상 받기 (한 번만) → { gems, coins, tier }
 //   GET  /leaderboard                                     상위 50
+//   GET  /friends                                         친구 목록 (방어 팀 포함, 친선전용)
+//   POST /friends/add    { code }                         친구 코드로 추가 (서로 친구가 됨)
+//   POST /friends/remove { playerId }                     친구 삭제 (양쪽 모두)
+//   GET  /mail                                            지금 받을 수 있는 공지 우편
+//   POST /admin/mail     (X-Admin-Key) { title, body, gems, gold, berries, stdTickets, pickTickets, destinyTickets, days }
+//   GET  /admin/mail     (X-Admin-Key)                    보낸 우편 목록 · DELETE /admin/mail?id=... 삭제
 //   GET  /health                                          상태
 //
 // 부정행위 방지 (전투는 각자 기기에서 돈다)
@@ -39,6 +46,8 @@ const DATA_DIR = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH |
 const AUTH = (process.env.AUTH || 'ugs').toLowerCase();
 const PROJECT_ID = process.env.UGS_PROJECT_ID || '';
 const DAILY_ATTACKS = Number(process.env.DAILY_ATTACKS) || 100;
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const MAX_FRIENDS = 50;
 const MIN_BATTLE_SEC = 6;
 const MATCH_TTL = 10 * 60 * 1000;
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) { /* 이미 있음 */ }
@@ -53,6 +62,18 @@ const L = GAME.limits;
 let db = { players: {}, season: 0 };
 try { db = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { /* 처음 실행 */ }
 db.players = db.players || {};
+db.mails = db.mails || [];
+// 친구 코드 → 플레이어 ID
+const codes = {};
+for (const p of Object.values(db.players)) if (p.code) codes[p.code] = p.playerId;
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 헷갈리는 0/O, 1/I 제외
+function newCode() {
+  for (;;) {
+    let c = '';
+    for (let i = 0; i < 8; i++) c += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+    if (!codes[c]) return c;
+  }
+}
 let dirty = false;
 function flush() {
   if (!dirty) return;
@@ -226,6 +247,8 @@ function playerOf(id) {
   }
   p.defenseLog = p.defenseLog || [];
   p.matches = p.matches || {};
+  p.friends = p.friends || [];
+  if (!p.code) { p.code = newCode(); codes[p.code] = p.playerId; dirty = true; }
   return p;
 }
 const publicTeam = (p) => ({ playerId: p.playerId, name: p.name, rating: p.rating, power: p.power, bot: false, units: p.units });
@@ -242,6 +265,31 @@ http.createServer(async (req, res) => {
       const top = Object.values(db.players).filter((p) => p.units && p.units.length)
         .sort((a, b) => b.rating - a.rating).slice(0, 50).map(publicTeam);
       return send(res, 200, { teams: top });
+    }
+
+    // ── 관리자: 공지 우편 ──
+    if (url.pathname === '/admin/mail') {
+      if (!ADMIN_KEY || req.headers['x-admin-key'] !== ADMIN_KEY) return send(res, 403, { error: '권한 없음' });
+      if (req.method === 'GET') return send(res, 200, { mails: db.mails });
+      if (req.method === 'DELETE') {
+        db.mails = db.mails.filter((m) => m.id !== url.searchParams.get('id'));
+        dirty = true;
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        const n = (k, max) => Math.max(0, Math.min(max, Math.floor(Number(b[k]) || 0)));
+        const m = {
+          id: crypto.randomBytes(8).toString('hex'),
+          title: clean(b.title, 40) || '공지', body: String(b.body || '').slice(0, 1000),
+          gems: n('gems', 1e6), gold: n('gold', 1e9), berries: n('berries', 1e9),
+          stdTickets: n('stdTickets', 1000), pickTickets: n('pickTickets', 1000), destinyTickets: n('destinyTickets', 1000),
+          created: Date.now(), expires: Date.now() + Math.max(1, Math.min(365, Number(b.days) || 14)) * 24 * 3600 * 1000,
+        };
+        db.mails.push(m);
+        dirty = true;
+        return send(res, 200, { ok: true, mail: m });
+      }
     }
 
     const me = await verify(req);
@@ -325,10 +373,45 @@ http.createServer(async (req, res) => {
       return send(res, 200, { rating: p.rating, delta });
     }
 
+    if (req.method === 'GET' && url.pathname === '/friends') {
+      const list = p.friends.map((id) => db.players[id]).filter(Boolean)
+        .map((o) => Object.assign(publicTeam(o), { code: o.code }));
+      return send(res, 200, { teams: list });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/friends/add') {
+      const b = await readBody(req);
+      const id = codes[String(b.code || '').trim().toUpperCase()];
+      if (!id || !db.players[id]) return send(res, 404, { error: '그 친구 코드를 가진 유저가 없어요' });
+      if (id === me) return send(res, 400, { error: '내 코드예요' });
+      if (p.friends.includes(id)) return send(res, 400, { error: '이미 친구예요' });
+      const o = playerOf(id);
+      if (p.friends.length >= MAX_FRIENDS || o.friends.length >= MAX_FRIENDS) return send(res, 400, { error: `친구는 최대 ${MAX_FRIENDS}명이에요` });
+      p.friends.push(id);
+      if (!o.friends.includes(me)) o.friends.push(me);
+      dirty = true;
+      return send(res, 200, { ok: true, name: o.name });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/friends/remove') {
+      const b = await readBody(req);
+      const id = String(b.playerId || '');
+      p.friends = p.friends.filter((x) => x !== id);
+      const o = db.players[id];
+      if (o && o.friends) o.friends = o.friends.filter((x) => x !== me);
+      dirty = true;
+      return send(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/mail') {
+      const now = Date.now();
+      return send(res, 200, { mails: db.mails.filter((m) => m.expires > now) });
+    }
+
     if (req.method === 'GET' && url.pathname === '/me') {
       const ls = p.lastSeason;
       return send(res, 200, {
-        playerId: p.playerId, rating: p.rating, defenseLog: p.defenseLog,
+        playerId: p.playerId, code: p.code, rating: p.rating, defenseLog: p.defenseLog,
         season: db.season, seasonEndsAt: seasonEnds(db.season),
         attacksLeft: Math.max(0, DAILY_ATTACKS - (p.day === today() ? p.attacks : 0)),
         lastSeason: ls ? { id: ls.id, rating: ls.rating, rank: ls.rank, claimed: !!ls.claimed, tier: rewardOf(ls.rating).tier, gems: rewardOf(ls.rating).gems, coins: rewardOf(ls.rating).coins } : null,
