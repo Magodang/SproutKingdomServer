@@ -25,13 +25,12 @@
 //   POST /friends/add    { code }                         친구 코드로 추가 (서로 친구가 됨)
 //   POST /friends/remove { playerId }                     친구 삭제 (양쪽 모두)
 //   GET  /mail                                            지금 받을 수 있는 공지 우편
-//   POST /admin/mail     (X-Admin-Key) { title, body, gems, gold, berries, stdTickets, pickTickets, destinyTickets, days }
+//   POST /admin/mail     (X-Admin-Key) { title, body, gems, gold, berries, stdTickets, pickTickets, destinyTickets, fateTickets, days }
 //   GET  /admin/mail     (X-Admin-Key)                    보낸 우편 목록 · DELETE /admin/mail?id=... 삭제
 //   GET  /health                                          상태
 //
 // 부정행위 방지 (전투는 각자 기기에서 돈다)
 //   · 결과는 서버가 발급한 매치 ID로만 보고할 수 있고, 한 번만 쓸 수 있다 (10분 유효)
-//   · /start 후 최소 MIN_BATTLE_SEC 초가 지나야 결과를 받는다
 //   · 상대 점수는 서버가 기억한 값을 쓴다 (봇 포함) · 하루 공격 횟수 제한
 //   · 방어 팀: 존재하는 영웅만, 중복 없이 5명 이하, 레벨·별·스킬·룬 수치 상한 검사
 
@@ -48,7 +47,7 @@ const PROJECT_ID = process.env.UGS_PROJECT_ID || '';
 const DAILY_ATTACKS = Number(process.env.DAILY_ATTACKS) || 100;
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_FRIENDS = 50;
-const MIN_BATTLE_SEC = 6;
+const MIN_BATTLE_SEC = 0; // 빨리 끝난 전투도 인정 (매치 ID 1회용 · 하루 횟수 제한으로 막는다)
 const MATCH_TTL = 10 * 60 * 1000;
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) { /* 이미 있음 */ }
 const FILE = path.join(DATA_DIR, 'arena-data.json');
@@ -283,7 +282,7 @@ http.createServer(async (req, res) => {
           id: crypto.randomBytes(8).toString('hex'),
           title: clean(b.title, 40) || '공지', body: String(b.body || '').slice(0, 1000),
           gems: n('gems', 1e6), gold: n('gold', 1e9), berries: n('berries', 1e9),
-          stdTickets: n('stdTickets', 1000), pickTickets: n('pickTickets', 1000), destinyTickets: n('destinyTickets', 1000),
+          stdTickets: n('stdTickets', 1000), pickTickets: n('pickTickets', 1000), destinyTickets: n('destinyTickets', 1000), fateTickets: n('fateTickets', 1000),
           created: Date.now(), expires: Date.now() + Math.max(1, Math.min(365, Number(b.days) || 14)) * 24 * 3600 * 1000,
         };
         db.mails.push(m);
@@ -352,7 +351,6 @@ http.createServer(async (req, res) => {
       const b = await readBody(req);
       const m = p.matches[b.matchId];
       if (!m || !m.started) return send(res, 400, { error: '시작하지 않은 전투' });
-      if (Date.now() - m.started < MIN_BATTLE_SEC * 1000) return send(res, 400, { error: '전투 시간이 너무 짧습니다' });
       if (Date.now() - m.started > 30 * 60 * 1000) { delete p.matches[b.matchId]; return send(res, 400, { error: '만료된 전투' }); }
       delete p.matches[b.matchId]; // 한 번만
       const win = !!b.win;

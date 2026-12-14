@@ -59,7 +59,7 @@ public const string OfficialServer = "https://xxxx.up.railway.app";
 | 문제 | 막는 방법 |
 |---|---|
 | 남의 이름으로 요청 | 모든 요청에 Unity 로그인 토큰을 붙이고, 서버가 Unity 공개키로 서명을 확인합니다. 플레이어 ID는 토큰에서 꺼냅니다. |
-| 싸우지 않고 승리 보고 | 서버가 발급한 매치 ID로만 결과를 보고할 수 있고, 한 번만 쓸 수 있습니다. 매치 ID는 10분 동안 유효하고, `/start` 후 6초가 지나야 결과를 받습니다. |
+| 싸우지 않고 승리 보고 | 서버가 발급한 매치 ID로만 결과를 보고할 수 있고, 한 번만 쓸 수 있습니다. 매치 ID는 10분 동안 유효합니다. |
 | 봇 점수 조작 | 봇 점수도 서버가 정하고 기억합니다. |
 | 무한 공격 | 하루 공격 횟수를 제한합니다 (`DAILY_ATTACKS`). |
 | 방어 팀 수치 조작 | 존재하는 영웅만, 중복 없이 5명 이하만 받습니다. 레벨·별·스킬·각성과 룬 수치 상한도 검사합니다 (`game-data.json`의 `limits`). |
@@ -98,7 +98,7 @@ public const string OfficialServer = "https://xxxx.up.railway.app";
    curl -X POST https://xxxx.up.railway.app/admin/mail -H "X-Admin-Key: 내키" -H "Content-Type: application/json" -d "{\"title\":\"점검 보상\",\"body\":\"기다려 주셔서 감사합니다\",\"gems\":1000,\"stdTickets\":10,\"days\":7}"
    ```
 
-   - 넣을 수 있는 보상: `gems`, `gold`, `berries`, `stdTickets`, `pickTickets`, `destinyTickets`
+   - 넣을 수 있는 보상: `gems`, `gold`, `berries`, `stdTickets`, `pickTickets`, `fateTickets`, `destinyTickets`
    - `days`: 우편이 유지되는 기간(일)입니다. 기본 14일입니다.
 3. 우편은 계정에 로그인한 모든 유저의 왕국 화면 우편함에 나타납니다. 한 사람이 한 번만 받을 수 있습니다.
 4. 관리 명령
