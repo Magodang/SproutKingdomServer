@@ -62,6 +62,14 @@ let db = { players: {}, season: 0 };
 try { db = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { /* 처음 실행 */ }
 db.players = db.players || {};
 db.mails = db.mails || [];
+// 새싹왕국 리버스: 한 번만 모든 유저(아레나·친구) 기록과 우편을 비운다
+const REBIRTH = 1;
+if ((db.rebirth || 0) < REBIRTH) {
+  db.players = {};
+  db.mails = [];
+  db.rebirth = REBIRTH;
+  setTimeout(() => { dirty = true; flush(); console.log('리버스: 유저 데이터·우편 초기화 완료'); }, 0);
+}
 // 친구 코드 → 플레이어 ID
 const codes = {};
 for (const p of Object.values(db.players)) if (p.code) codes[p.code] = p.playerId;
