@@ -70,6 +70,18 @@ if ((db.rebirth || 0) < REBIRTH) {
   db.rebirth = REBIRTH;
   setTimeout(() => { dirty = true; flush(); console.log('리버스: 유저 데이터·우편 초기화 완료'); }, 0);
 }
+// 아레나 시즌 초기화 (한 번만): 레이팅·지난 시즌 기록을 지우고 새 시즌 1로 시작. 방어 팀·친구는 유지
+const SEASON_RESET = 1;
+if ((db.seasonReset || 0) < SEASON_RESET) {
+  for (const p of Object.values(db.players)) {
+    p.rating = 1000;
+    p.played = false;
+    p.lastSeason = null;
+  }
+  db.season = 'reset'; // 아래 rollSeason이 보상 없이 지금 시즌으로 맞춘다
+  db.seasonReset = SEASON_RESET;
+  setTimeout(() => { rollSeason(); dirty = true; flush(); console.log('아레나 시즌 초기화 완료 → 시즌', db.season); }, 0);
+}
 // 친구 코드 → 플레이어 ID
 const codes = {};
 for (const p of Object.values(db.players)) if (p.code) codes[p.code] = p.playerId;
@@ -179,11 +191,12 @@ function elo(me, opp, win, k = 32) {
   return win ? Math.max(5, d) : Math.min(-3, d);
 }
 
-// ───────────── 시즌 (매주 월요일 0시, 한국 시간) ─────────────
+// ───────────── 시즌 (일주일, 한국 시간 목요일 0시에 바뀜) ─────────────
+// 시즌 1: 2026-12-24(목) 0시 ~ 12-31(목) 0시 (12/30까지). 이후 매주 이어짐
 const WEEK = 7 * 24 * 3600 * 1000;
-const EPOCH = Date.UTC(2024, 0, 1, -9); // 2024-01-01(월) 0시 KST
-const seasonOf = (t) => Math.floor((t - EPOCH) / WEEK);
-const seasonEnds = (s) => EPOCH + (s + 1) * WEEK;
+const EPOCH = Date.UTC(2026, 11, 24, -9); // 2026-12-24 0시 KST
+const seasonOf = (t) => Math.max(1, Math.floor((t - EPOCH) / WEEK) + 1);
+const seasonEnds = (s) => EPOCH + s * WEEK;
 // 시즌 보상: 마지막 레이팅 기준 티어
 const REWARDS = [
   { min: 2000, tier: '그랜드마스터', gems: 1500, coins: 600 },
@@ -199,6 +212,7 @@ const rewardOf = (r) => REWARDS.find((x) => r >= x.min);
 function rollSeason() {
   const now = seasonOf(Date.now());
   if (db.season === now) return;
+  if (db.season === 'reset') { db.season = now; dirty = true; return; }
   if (db.season) {
     // 시즌 종료: 최종 순위·레이팅 기록 → 레이팅 절반만 남기고 초기화
     const ranked = Object.values(db.players).filter((p) => p.played).sort((a, b) => b.rating - a.rating);
