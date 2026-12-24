@@ -246,7 +246,12 @@ function checkUnits(units) {
     if (!(awaken >= 0 && awaken <= Math.min(L.maxAwaken, stars))) return '각성 이상';
     const cap = (k, lo, hi) => { const v = num(u[k] || 0); if (!(v >= lo && v <= hi)) throw new Error(k); return v; };
     try {
+      // 세트별 장착 룬 수 (룬 5칸 + 보조 1칸 = 합계 6 이하). 예전 앱은 보내지 않는다
+      const sets = Array.isArray(u.sets) ? u.sets.slice(0, 16) : [];
+      if (sets.some((n) => !Number.isInteger(n) || n < 0) || sets.reduce((a, n) => a + n, 0) > 6) return '룬 세트 수 이상';
       out.push({
+        sets,
+        skin: typeof u.skin === 'string' && /^[a-z0-9_]{1,40}$/.test(u.skin) ? u.skin : '', // 착용한 스킨 (모습만 바뀜)
         id: u.id, level, stars, skillLv, awaken,
         atk: cap('atk', 0, L.atk), def: cap('def', 0, L.def), hp: cap('hp', 0, L.hp), speed: cap('speed', 0, L.speed),
         crit: cap('crit', 0, L.crit), cdr: cap('cdr', 0, L.cdr), dmgReduce: cap('dmgReduce', 0, L.dmgReduce),
