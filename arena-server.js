@@ -7,7 +7,7 @@
 //   AUTH            "ugs"(기본) = Unity 로그인 토큰 확인 / "off" = 확인 안 함 (내 PC 테스트용)
 //   UGS_PROJECT_ID  (선택) Unity 프로젝트 ID. 넣으면 다른 프로젝트의 토큰을 거부
 //   DAILY_ATTACKS   하루 최대 공격 횟수 (기본 100)
-//   ADMIN_KEY       (선택) 공지 우편을 보낼 때 쓰는 비밀 키. 없으면 우편 보내기 기능이 꺼짐
+//   ADMIN_KEY       (선택) 우편을 보낼 때 쓰는 비밀 키 (영문·숫자). 없으면 우편 보내기 기능이 꺼짐
 //
 // 인증: 모든 요청에 "Authorization: Bearer <Unity Authentication 액세스 토큰>".
 //       서버가 Unity 공개키(JWKS)로 서명을 확인하고, 토큰 안의 플레이어 ID(sub)를 그 사람의 ID로 쓴다.
@@ -24,8 +24,10 @@
 //   GET  /friends                                         친구 목록 (방어 팀 포함, 친선전용)
 //   POST /friends/add    { code }                         친구 코드로 추가 (서로 친구가 됨)
 //   POST /friends/remove { playerId }                     친구 삭제 (양쪽 모두)
-//   GET  /mail                                            지금 받을 수 있는 공지 우편
-//   POST /admin/mail     (X-Admin-Key) { title, body, gems, gold, berries, stdTickets, pickTickets, destinyTickets, fateTickets, days }
+//   GET  /mail                                            지금 받을 수 있는 우편 (전체 공지 + 나에게만 온 우편)
+//   GET  /admin                                           우편 보내기 웹 페이지 (관리자 키 입력)
+//   GET  /admin/player?code=친구코드 (X-Admin-Key)         친구 코드 주인 확인
+//   POST /admin/mail     (X-Admin-Key) { title, body, gems, gold, berries, stdTickets, pickTickets, destinyTickets, fateTickets, days, to }  to = 받을 유저의 친구 코드 (여러 명은 배열이나 쉼표). 없으면 전체
 //   GET  /admin/mail     (X-Admin-Key)                    보낸 우편 목록 · DELETE /admin/mail?id=... 삭제
 //   GET  /health                                          상태
 //
@@ -279,6 +281,31 @@ function playerOf(id) {
 }
 const publicTeam = (p) => ({ playerId: p.playerId, name: p.name, rating: p.rating, power: p.power, bot: false, units: p.units });
 
+// ───────────── 우편 보내기 페이지 (/admin) ─────────────
+const ADMIN_PAGE = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>우편 보내기</title><style>
+body{font:16px/1.5 system-ui,sans-serif;background:#18243a;color:#eef2fa;margin:0;padding:20px}main{max-width:560px;margin:auto}h1{font-size:24px}h2{font-size:19px;margin-top:36px}
+label{display:block;margin:14px 0 4px;color:#b8c4da}input,textarea{width:100%;box-sizing:border-box;padding:11px;border:1px solid #44577a;border-radius:8px;background:#22314e;color:#fff;font:inherit}textarea{height:96px}
+.r label{display:inline-block;margin:0 18px 0 0;color:#fff}.r input{width:auto}.g{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}button{padding:12px 18px;border:0;border-radius:8px;background:#f2a93b;color:#111;font:inherit;font-weight:700;cursor:pointer}button.s{background:#44577a;color:#fff;padding:7px 12px;font-weight:400}
+#msg{margin:14px 0;min-height:24px;color:#ffd54f}.m{background:#22314e;border-radius:8px;padding:12px;margin:10px 0}.m small{color:#b8c4da}</style></head><body><main><h1>우편 보내기</h1>
+<label for="key">관리자 키 (ADMIN_KEY)</label><input id="key" type="password" autocomplete="off">
+<label>받는 사람</label><div class="r"><label><input type="radio" name="t" value="one" checked> 특정 유저</label><label><input type="radio" name="t" value="all"> 모든 유저</label></div>
+<div id="cw"><label for="to">친구 코드 (여러 명은 쉼표로)</label><input id="to" autocomplete="off"></div>
+<label for="title">제목</label><input id="title" maxlength="40"><label for="body">내용</label><textarea id="body" maxlength="1000"></textarea>
+<div class="g" id="g"></div><p><button id="send">보내기</button></p><div id="msg" role="status"></div>
+<h2>보낸 우편 <button class="s" id="list">새로고침</button></h2><div id="mails"></div></main><script>
+const $=(i)=>document.getElementById(i),F=[['gems','보석'],['gold','골드'],['berries','베리'],['stdTickets','상시 뽑기권'],['pickTickets','픽업 뽑기권'],['fateTickets','운명 뽑기권'],['destinyTickets','숙명 뽑기권'],['days','유지 기간(일)']];
+for(const [k,n] of F){const d=document.createElement('div'),l=document.createElement('label'),i=document.createElement('input');l.textContent=n;l.htmlFor=k;i.id=k;i.type='number';i.min=0;i.value=k==='days'?14:0;d.append(l,i);$('g').append(d)}
+const all=()=>document.querySelector('[name=t]:checked').value==='all';document.querySelectorAll('[name=t]').forEach((r)=>r.onchange=()=>{$('cw').hidden=all()});
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'X-Admin-Key':encodeURIComponent($('key').value.trim())===$('key').value.trim()?$('key').value.trim():'','Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||'실패했어요');return j}
+const gifts=(m)=>F.filter(([k])=>k!=='days'&&m[k]>0).map(([k,n])=>n+' '+Number(m[k]).toLocaleString()).join(', ')||'보상 없음';
+$('send').onclick=async()=>{const s=$('send');s.disabled=true;$('msg').textContent='';try{const b={title:$('title').value,body:$('body').value};for(const [k] of F)b[k]=Number($(k).value)||0;let who='모든 유저';
+if(!all()){const c=$('to').value.split(',').map((x)=>x.trim()).filter(Boolean);if(!c.length)throw new Error('친구 코드를 적어 주세요');const p=[];for(const x of c)p.push(await api('GET','/admin/player?code='+encodeURIComponent(x)));b.to=p.map((x)=>x.code);who=p.map((x)=>x.name+' ('+x.code+')').join(', ')}
+if(!confirm('받는 사람: '+who+'\\n보상: '+gifts(b)+'\\n\\n보낼까요?'))return;await api('POST','/admin/mail',b);$('msg').textContent=who+'에게 보냈어요';await load()}catch(e){$('msg').textContent=e.message}finally{s.disabled=false}};
+async function load(){const j=await api('GET','/admin/mail');$('mails').textContent=j.mails.length?'':'보낸 우편이 없어요';for(const m of j.mails.slice().reverse()){const d=document.createElement('div'),t=document.createElement('b'),i=document.createElement('small'),x=document.createElement('button');d.className='m';t.textContent=m.title;
+i.textContent='받는 사람: '+(m.toNames?m.toNames.join(', '):'모든 유저')+' · '+gifts(m)+' · '+new Date(m.expires).toLocaleDateString('ko-KR')+'까지';x.className='s';x.textContent='지우기';x.onclick=async()=>{if(!confirm('이 우편을 지울까요? 이미 받은 보상은 회수되지 않아요.'))return;try{await api('DELETE','/admin/mail?id='+m.id);await load()}catch(e){$('msg').textContent=e.message}};d.append(t,document.createElement('br'),i,document.createElement('br'),x);$('mails').append(d)}}
+$('list').onclick=()=>load().catch((e)=>{$('msg').textContent=e.message});
+</script></body></html>`;
+
 // ───────────── 라우팅 ─────────────
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -293,7 +320,17 @@ http.createServer(async (req, res) => {
       return send(res, 200, { teams: top });
     }
 
-    // ── 관리자: 공지 우편 ──
+    // ── 관리자: 우편 (전체 · 특정 유저) ──
+    if (req.method === 'GET' && url.pathname === '/admin') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
+      return res.end(ADMIN_PAGE);
+    }
+    if (req.method === 'GET' && url.pathname === '/admin/player') {
+      if (!ADMIN_KEY || req.headers['x-admin-key'] !== ADMIN_KEY) return send(res, 403, { error: '권한 없음' });
+      const id = codes[String(url.searchParams.get('code') || '').trim().toUpperCase()];
+      if (!id || !db.players[id]) return send(res, 404, { error: '그 친구 코드를 가진 유저가 없어요' });
+      return send(res, 200, { code: db.players[id].code, name: db.players[id].name });
+    }
     if (url.pathname === '/admin/mail') {
       if (!ADMIN_KEY || req.headers['x-admin-key'] !== ADMIN_KEY) return send(res, 403, { error: '권한 없음' });
       if (req.method === 'GET') return send(res, 200, { mails: db.mails });
@@ -304,6 +341,14 @@ http.createServer(async (req, res) => {
       }
       if (req.method === 'POST') {
         const b = await readBody(req);
+        // 받을 유저: to가 들어 있으면 그 유저들에게만. 비어 있거나 틀린 코드면 전체로 나가지 않게 거절한다
+        let to = null;
+        if (b.to !== undefined && b.to !== null) {
+          to = [...new Set((Array.isArray(b.to) ? b.to : String(b.to).split(',')).map((c) => String(c).trim().toUpperCase()).filter(Boolean))];
+          if (!to.length) return send(res, 400, { error: '받을 유저의 친구 코드를 적어 주세요' });
+          const bad = to.filter((c) => !codes[c] || !db.players[codes[c]]);
+          if (bad.length) return send(res, 404, { error: '없는 친구 코드: ' + bad.join(', ') });
+        }
         const n = (k, max) => Math.max(0, Math.min(max, Math.floor(Number(b[k]) || 0)));
         const m = {
           id: crypto.randomBytes(8).toString('hex'),
@@ -312,6 +357,7 @@ http.createServer(async (req, res) => {
           stdTickets: n('stdTickets', 1000), pickTickets: n('pickTickets', 1000), destinyTickets: n('destinyTickets', 1000), fateTickets: n('fateTickets', 1000),
           created: Date.now(), expires: Date.now() + Math.max(1, Math.min(365, Number(b.days) || 14)) * 24 * 3600 * 1000,
         };
+        if (to) { m.to = to.map((c) => codes[c]); m.toNames = to.map((c) => `${db.players[codes[c]].name} (${c})`); }
         db.mails.push(m);
         dirty = true;
         return send(res, 200, { ok: true, mail: m });
@@ -430,7 +476,9 @@ http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/mail') {
       const now = Date.now();
-      return send(res, 200, { mails: db.mails.filter((m) => m.expires > now) });
+      // 받는 사람 정보(to)는 유저에게 보내지 않는다
+      const mine = db.mails.filter((m) => m.expires > now && (!m.to || m.to.includes(me)));
+      return send(res, 200, { mails: mine.map(({ to, toNames, ...m }) => m) });
     }
 
     if (req.method === 'GET' && url.pathname === '/me') {
